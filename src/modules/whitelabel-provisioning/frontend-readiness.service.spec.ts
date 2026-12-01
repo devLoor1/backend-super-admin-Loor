@@ -20,10 +20,13 @@ describe('FrontendReadinessService', () => {
     jest.restoreAllMocks();
   });
 
-  it('slugMatches accepts root prefix variants', () => {
+  it('slugMatches accepts exact and hyphen-suffix only (not root-segment)', () => {
+    expect(service.slugMatches('finapop', 'finapop')).toBe(true);
     expect(service.slugMatches('finapop', 'finapop-homologacao')).toBe(true);
     expect(service.slugMatches('finapop-homologacao', 'finapop')).toBe(true);
     expect(service.slugMatches('laguna', 'finapop')).toBe(false);
+    expect(service.slugMatches('fin', 'finapop')).toBe(false);
+    expect(service.slugMatches('finapop', 'fin')).toBe(false);
   });
 
   it('candidateUrls HOSTNAME prefer convention then legacy aliases', () => {

@@ -37,9 +37,10 @@ Stored on `CREATE_TENANT` / gate step payloads. `FE_DEPLOY_CHECK` / `DNS_CHECK` 
   (`branding`), are discarded on success and are lost on restart → retry fails with `E_SECRETS_REQUIRED` until
   `branding` (+ `mainAreaImage`) is re-supplied. **Not covered (build-time `VITE_*`, Core lacuna):** institutional
   AppLogo, favicon, PWA icons. `delivery.branding = { email, mainAreaAssetRef? }` when the step succeeded.
-- `CREATE_TENANT` never creates twice: bound id → exact slug lookup → create → on `E_SLUG_TAKEN` re-lookup.
-  Core has no get-by-slug, so `WhitelabelService.findExactBySlug` uses list `search=<slug>` and filters the exact
-  (case-insensitive) slug client-side (paginated, max 20 pages).
+- `CREATE_TENANT` never creates twice and **never silently adopts** a live Core tenant: bound id → exact slug
+  lookup → if slug exists → `E_TENANT_SLUG_EXISTS` (FAILED); else create → on `E_SLUG_TAKEN` re-lookup and still
+  refuse adopt. Core has no get-by-slug, so `WhitelabelService.findExactBySlug` uses list `search=<slug>` and
+  filters the exact (case-insensitive) slug client-side (paginated, max 20 pages).
 - `APPLY_SETTINGS_TEMPLATE` copies only **stored** provenance cells in `SETTINGS_COPY_ALLOWLIST`; `main_area_image`
   and any cell with secret-like keys are never copied.
 - `FE_DEPLOY_CHECK` / `DNS_CHECK` run **automatically** via `FrontendReadinessService` (shared FE):
@@ -67,5 +68,7 @@ On failure the secrets are kept so an in-process retry works; **after a restart*
 
 - Runner lock: `updateMany(status in PENDING|FAILED|WAITING_MANUAL_ACTION → RUNNING)` must affect exactly 1 row; steps are claimed
   `PENDING|FAILED → RUNNING` with `attempts + 1`.
-- A process crash mid-run leaves the provisioning `RUNNING` (no stale-lock recovery in the MVP).
-- No global runner timeout beyond the Core client timeout (10s default per call).
+- Stuck `RUNNING` reclaim: before claim (and once on failed claim), rows with `status=RUNNING` and
+  `updatedAt` older than `STUCK_RUNNING_TTL_MS` (30 min) flip to `FAILED` with `E_RUNNING_STUCK` so the slug
+  lock can be reused.
+- No global runner timeout beyond the Core client timeout (10s default per call) and the stuck-RUNNING TTL.

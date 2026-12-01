@@ -174,44 +174,59 @@ export class ProvisioningStepsService {
     }
 
     let id: number | null = null;
-    let source: 'existing' | 'created' | 'existing_after_conflict' = 'existing';
+    const source: 'created' = 'created';
 
     const existing = await this.whitelabels.findExactBySlug(
       provisioning.slug,
       meta.correlationId,
     );
     if (existing) {
-      id = Number(existing.id);
-    } else {
-      try {
-        const created = await this.whitelabels.create(
-          {
-            name: provisioning.name,
-            slug: provisioning.slug,
-            baseUrl: provisioning.baseUrl,
-          },
-          meta,
-        );
-        id = toNumericId((created?.data as { id?: unknown } | undefined)?.id);
-        source = 'created';
-        if (id == null) {
-          // Created, but the response had no usable id: reconcile by slug — never create twice.
-          const found = await this.whitelabels.findExactBySlug(
-            provisioning.slug,
-            meta.correlationId,
-          );
-          id = found ? Number(found.id) : null;
-        }
-      } catch (error) {
-        if (!isCode(error, 'E_SLUG_TAKEN')) throw error;
+      // Never silently adopt a live Core tenant — APPLY_SETTINGS/SMTP/GATEWAY would overwrite it.
+      throw new ProvisioningStepError(
+        'E_TENANT_SLUG_EXISTS',
+        `Whitelabel slug "${provisioning.slug}" already exists in Core; refuse silent adopt`,
+        {
+          slug: provisioning.slug,
+          existingWhitelabelId: Number(existing.id),
+          source: 'existing',
+        },
+      );
+    }
+
+    try {
+      const created = await this.whitelabels.create(
+        {
+          name: provisioning.name,
+          slug: provisioning.slug,
+          baseUrl: provisioning.baseUrl,
+        },
+        meta,
+      );
+      id = toNumericId((created?.data as { id?: unknown } | undefined)?.id);
+      if (id == null) {
+        // Created, but the response had no usable id: reconcile by slug — never create twice.
         const found = await this.whitelabels.findExactBySlug(
           provisioning.slug,
           meta.correlationId,
         );
-        if (!found) throw error;
-        id = Number(found.id);
-        source = 'existing_after_conflict';
+        id = found ? Number(found.id) : null;
       }
+    } catch (error) {
+      if (!isCode(error, 'E_SLUG_TAKEN')) throw error;
+      const found = await this.whitelabels.findExactBySlug(
+        provisioning.slug,
+        meta.correlationId,
+      );
+      if (!found) throw error;
+      throw new ProvisioningStepError(
+        'E_TENANT_SLUG_EXISTS',
+        `Whitelabel slug "${provisioning.slug}" was taken concurrently in Core; refuse silent adopt`,
+        {
+          slug: provisioning.slug,
+          existingWhitelabelId: Number(found.id),
+          source: 'existing_after_conflict',
+        },
+      );
     }
 
     if (id == null || !Number.isFinite(id)) {
