@@ -1,34 +1,41 @@
 # Checklist homolog — OS provisioning hardening (01–04/12/2026)
 
-Validar em **homolog** após deploy de Nest + Core (+ SA se Studio honesty for junto). Não rodar em produção.
+Validar em **homolog** após deploy de Nest + Core (+ SA). Não rodar em produção.
 
-## Nest Control Plane
+Texto completo da OS (subentregas 1–21): `docs/os-01-semana-2026-12-01-completa.md`  
+Runbook: `docs/os-provisioning-ops-runbook-v1.md`  
+Smoke: `node scripts/smoke-os-provisioning-hardening-homolog.mjs`
 
-1. **CREATE refuse adopt** — POST provisioning com slug já existente no Core → status `FAILED`, `errorCode=E_TENANT_SLUG_EXISTS`, `whitelabelId` null; Core WL não é sobrescrito (settings/SMTP/gateway intactos).
-2. **Slug lock** — segundo create do mesmo slug enquanto PENDING/RUNNING/WAITING → 409.
-3. **RUNNING reclaim** — provisioning deixado `RUNNING` com `updatedAt` > 30 min → retry/create claim reclaims para `FAILED` (`E_RUNNING_STUCK`) e permite retomar.
-4. **Readiness slug** — bootstrap slug `fin` vs expected `finapop` → fail; `finapop` ↔ `finapop-homologacao` (hífen) → ok.
+## Resultado smoke E2E (01/12/2026 — rodada 1)
 
-## Core
+PASS 14/14 na suíte inicial (create refuse, duplicate, bootstrap, gateway `[SET]`, Studio).
 
-5. **Gateway secrets** — upsert gateway com `apiKey: '[SET]'` após secret real → secret permanece; GET continua mascarando `[SET]`. Novo valor real substitui.
-6. **Slug isolation** — `findBySlugCandidates('fin')` não resolve `finapop`; `homolog` → `homologacao` (alias); `finapop` → `finapop` ou `finapop-*` (hífen).
+Rodada 2 (complemento): aliases/prefixos, race, retry SMTP, gateway pipeline, copy SA — reexecutar após merge.
 
-## Studio (opcional / SA)
+| Check | Resultado |
+| --- | --- |
+| bootstrap `homolog` → `homologacao` | OK |
+| `fin` ↛ `finapop` | OK |
+| A×B isolation | OK |
+| CREATE slug existente → `E_TENANT_SLUG_EXISTS` | OK |
+| CREATE slug novo → `COMPLETED` | OK |
+| CREATE duplicado → `E_TENANT_SLUG_EXISTS` | OK |
+| gateway `[SET]` (WL18) | OK |
+| Studio smoke | OK |
+| RUNNING reclaim live | procedural (runbook / TTL 30min) |
 
-7. Smoke estático: `node scripts/smoke-studio-homolog.mjs` (disclaimer de auth atualizado; sem string stale).
-8. UI Studio: toggle **Rascunho** desabilitado; prévia rotulada **Salvo (ao vivo)**.
-9. Prefixo carteira: `VITE_INVESTOR_WALLET_PREFIX` / `VITE_WALLET_PREFIX` alinhado ao Investor FE deployado.
+## Subentregas cobertas por código + smoke + docs
 
-## Comandos locais úteis
+1–8 núcleo · 9 copy SA · 10–18 smoke/docs · 19 higiene · 20 runbook · 21 empacote git
+
+## Comandos
 
 ```bash
-# Nest
-cd backend-super-admin-Loor && npx jest src/modules/whitelabel-provisioning --runInBand
+cd backend-super-admin-Loor
+npx jest src/modules/whitelabel-provisioning --runInBand
+# SA_EMAIL / SA_PASSWORD = SUPER_ADMIN homolog
+node scripts/smoke-os-provisioning-hardening-homolog.mjs
 
-# Core (unit)
-cd backend && node ace test --files "tests/unit/services/whitelabel/resolveWhitelabelService.spec.ts,tests/unit/services/internal/gatewayConfigService.spec.ts"
-
-# Studio smoke (estático + live homolog)
-cd super-admin-Loor && node scripts/smoke-studio-homolog.mjs
+cd ../super-admin-Loor
+node scripts/smoke-studio-homolog.mjs
 ```
