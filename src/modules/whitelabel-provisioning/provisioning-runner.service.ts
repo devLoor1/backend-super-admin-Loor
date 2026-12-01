@@ -17,6 +17,7 @@ import {
   isManualGate,
   scrubSecrets,
   STEP_ORDER,
+  STUCK_RUNNING_TTL_MS,
   truncate,
 } from './provisioning.constants';
 
@@ -51,8 +52,10 @@ export class ProvisioningRunnerService {
     provisioningId: string,
     meta: ProvisioningRunMeta,
   ): Promise<RunOutcome> {
+    await this.reclaimStuckRunning(provisioningId);
+
     // Optimistic lock: only one runner may flip the provisioning to RUNNING.
-    const locked = await this.prisma.whitelabelProvisioning.updateMany({
+    let locked = await this.prisma.whitelabelProvisioning.updateMany({
       where: { id: provisioningId, status: { in: RUNNABLE_PROVISIONING } },
       data: {
         status: ProvisioningStatus.RUNNING,
@@ -60,6 +63,18 @@ export class ProvisioningRunnerService {
         errorMessage: null,
       },
     });
+    if (locked.count !== 1) {
+      // Another worker may have left a stuck RUNNING — reclaim once and retry claim.
+      await this.reclaimStuckRunning(provisioningId);
+      locked = await this.prisma.whitelabelProvisioning.updateMany({
+        where: { id: provisioningId, status: { in: RUNNABLE_PROVISIONING } },
+        data: {
+          status: ProvisioningStatus.RUNNING,
+          errorCode: null,
+          errorMessage: null,
+        },
+      });
+    }
     if (locked.count !== 1) {
       const current = await this.prisma.whitelabelProvisioning.findUnique({
         where: { id: provisioningId },
@@ -240,6 +255,31 @@ export class ProvisioningRunnerService {
         });
         return ProvisioningStatus.FAILED;
       }
+    }
+  }
+
+  /**
+   * Flip stuck RUNNING rows to FAILED so the slug lock can be reclaimed.
+   * Uses updatedAt as the last heartbeat proxy (runner updates it each step).
+   */
+  private async reclaimStuckRunning(provisioningId: string): Promise<void> {
+    const cutoff = new Date(Date.now() - STUCK_RUNNING_TTL_MS);
+    const reclaimed = await this.prisma.whitelabelProvisioning.updateMany({
+      where: {
+        id: provisioningId,
+        status: ProvisioningStatus.RUNNING,
+        updatedAt: { lt: cutoff },
+      },
+      data: {
+        status: ProvisioningStatus.FAILED,
+        errorCode: 'E_RUNNING_STUCK',
+        errorMessage: `Reclaimed stuck RUNNING after ${STUCK_RUNNING_TTL_MS}ms`,
+      },
+    });
+    if (reclaimed.count > 0) {
+      this.logger.warn(
+        `Reclaimed stuck RUNNING provisioning ${provisioningId} (TTL ${STUCK_RUNNING_TTL_MS}ms)`,
+      );
     }
   }
 

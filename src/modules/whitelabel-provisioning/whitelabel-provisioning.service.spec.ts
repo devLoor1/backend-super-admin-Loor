@@ -556,7 +556,7 @@ describe('WhitelabelProvisioningService (MVP)', () => {
     expect(res.data.delivery).toMatchObject({ admin: null });
   });
 
-  it('slug already exists in Core → binds it and never calls create', async () => {
+  it('slug already exists in Core → refuses silent adopt (E_TENANT_SLUG_EXISTS)', async () => {
     const t = setup();
     t.whitelabels.findExactBySlug.mockResolvedValueOnce({
       id: 99,
@@ -569,17 +569,13 @@ describe('WhitelabelProvisioningService (MVP)', () => {
     );
 
     expect(t.whitelabels.create).not.toHaveBeenCalled();
-    expect(res.data.whitelabelId).toBe(99);
-    expect(res.data.status).toBe(ProvisioningStatus.COMPLETED);
-    expect(
-      res.data.steps.find((s) => s.key === K.CREATE_TENANT)?.result,
-    ).toMatchObject({
-      whitelabelId: 99,
-      source: 'existing',
-    });
+    expect(res.data.whitelabelId).toBeNull();
+    expect(res.data.status).toBe(ProvisioningStatus.FAILED);
+    expect(res.data.errorCode).toBe('E_TENANT_SLUG_EXISTS');
+    expect(statusOf(res, K.CREATE_TENANT)).toBe(S.FAILED);
   });
 
-  it('E_SLUG_TAKEN on create → re-finds by slug and binds', async () => {
+  it('E_SLUG_TAKEN on create → refuses silent adopt after concurrent take', async () => {
     const t = setup();
     t.whitelabels.findExactBySlug
       .mockResolvedValueOnce(null)
@@ -594,8 +590,10 @@ describe('WhitelabelProvisioningService (MVP)', () => {
     );
 
     expect(t.whitelabels.create).toHaveBeenCalledTimes(1);
-    expect(res.data.whitelabelId).toBe(55);
-    expect(res.data.status).toBe(ProvisioningStatus.COMPLETED);
+    expect(res.data.whitelabelId).toBeNull();
+    expect(res.data.status).toBe(ProvisioningStatus.FAILED);
+    expect(res.data.errorCode).toBe('E_TENANT_SLUG_EXISTS');
+    expect(statusOf(res, K.CREATE_TENANT)).toBe(S.FAILED);
   });
 
   it('rejects a second provisioning for the same slug while one is active (409)', async () => {

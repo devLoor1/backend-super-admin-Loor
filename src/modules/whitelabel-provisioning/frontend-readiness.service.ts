@@ -110,17 +110,18 @@ export class FrontendReadinessService {
     return out;
   }
 
+  /**
+   * Exact match or hyphen-suffix variants only (finapop ↔ finapop-demo).
+   * Root-segment equality (fin ↔ finapop) is intentionally rejected.
+   */
   slugMatches(expectedSlug: string, actualSlug: string | null | undefined): boolean {
     if (!actualSlug) return false;
     const expected = expectedSlug.trim().toLowerCase();
     const actual = actualSlug.trim().toLowerCase();
     if (actual === expected) return true;
-    if (actual.startsWith(`${expected}-`) || expected.startsWith(`${actual}-`)) {
-      return true;
-    }
-    const expectedRoot = expected.split('-')[0];
-    const actualRoot = actual.split('-')[0];
-    return Boolean(expectedRoot && actualRoot && expectedRoot === actualRoot);
+    return (
+      actual.startsWith(`${expected}-`) || expected.startsWith(`${actual}-`)
+    );
   }
 
   async verifyProvisioning(input: {
