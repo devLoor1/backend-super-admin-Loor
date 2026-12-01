@@ -115,6 +115,12 @@ export function truncate(text: string, max = 1000): string {
 /** Hard cap on the lifetime of ephemeral secrets kept in memory. */
 export const SECRETS_TTL_MS = 6 * 60 * 60 * 1000;
 
+/**
+ * RUNNING provisionings older than this are reclaimed to FAILED so the slug lock
+ * and runner claim loop cannot stall forever after a crash/timeout.
+ */
+export const STUCK_RUNNING_TTL_MS = 30 * 60 * 1000;
+
 /** Statuses for which another provisioning with the same slug is rejected (409). */
 export const ACTIVE_PROVISIONING_STATUSES: readonly ProvisioningStatus[] = [
   ProvisioningStatus.PENDING,
