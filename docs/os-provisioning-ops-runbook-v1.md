@@ -9,9 +9,10 @@
 
 ## Provisioning travado em RUNNING (`E_RUNNING_STUCK`)
 
-1. Aguardar TTL (30 min desde o último `updatedAt`) **ou** em homolog forçar reclaim (ver script smoke / update de `updatedAt`).
-2. Próximo `retry`/claim deve ver `FAILED` com `E_RUNNING_STUCK`.
+1. Aguardar TTL (default 30 min desde o último `updatedAt`; override `STUCK_RUNNING_TTL_MS`) **ou** em homolog forçar `updatedAt` antigo.
+2. `POST …/retry` e `POST` create (mesmo slug) chamam reclaim antes do lock — status vira `FAILED` com `E_RUNNING_STUCK`.
 3. Reexecutar a etapa falha; `CREATE_TENANT` já SUCCESS **não** recria tenant.
+4. Evidência automatizada: `node scripts/smoke-os-remaining-homolog.mjs` (item `running-reclaim-via-retry`).
 
 ## Credenciais sumiram (`E_SECRETS_REQUIRED`)
 

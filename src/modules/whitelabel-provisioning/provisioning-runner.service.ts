@@ -52,7 +52,7 @@ export class ProvisioningRunnerService {
     provisioningId: string,
     meta: ProvisioningRunMeta,
   ): Promise<RunOutcome> {
-    await this.reclaimStuckRunning(provisioningId);
+    await this.reclaimStuckRunning({ id: provisioningId });
 
     // Optimistic lock: only one runner may flip the provisioning to RUNNING.
     let locked = await this.prisma.whitelabelProvisioning.updateMany({
@@ -65,7 +65,7 @@ export class ProvisioningRunnerService {
     });
     if (locked.count !== 1) {
       // Another worker may have left a stuck RUNNING — reclaim once and retry claim.
-      await this.reclaimStuckRunning(provisioningId);
+      await this.reclaimStuckRunning({ id: provisioningId });
       locked = await this.prisma.whitelabelProvisioning.updateMany({
         where: { id: provisioningId, status: { in: RUNNABLE_PROVISIONING } },
         data: {
@@ -262,11 +262,19 @@ export class ProvisioningRunnerService {
    * Flip stuck RUNNING rows to FAILED so the slug lock can be reclaimed.
    * Uses updatedAt as the last heartbeat proxy (runner updates it each step).
    */
-  private async reclaimStuckRunning(provisioningId: string): Promise<void> {
+  async reclaimStuckRunning(filter: {
+    id?: string;
+    slug?: string;
+  }): Promise<number> {
+    const id = filter.id?.trim();
+    const slug = filter.slug?.trim().toLowerCase();
+    if (!id && !slug) return 0;
+
     const cutoff = new Date(Date.now() - STUCK_RUNNING_TTL_MS);
     const reclaimed = await this.prisma.whitelabelProvisioning.updateMany({
       where: {
-        id: provisioningId,
+        ...(id ? { id } : {}),
+        ...(slug ? { slug } : {}),
         status: ProvisioningStatus.RUNNING,
         updatedAt: { lt: cutoff },
       },
@@ -278,9 +286,10 @@ export class ProvisioningRunnerService {
     });
     if (reclaimed.count > 0) {
       this.logger.warn(
-        `Reclaimed stuck RUNNING provisioning ${provisioningId} (TTL ${STUCK_RUNNING_TTL_MS}ms)`,
+        `Reclaimed stuck RUNNING provisioning ${id ?? `slug=${slug}`} (TTL ${STUCK_RUNNING_TTL_MS}ms, count=${reclaimed.count})`,
       );
     }
+    return reclaimed.count;
   }
 
   private async load(provisioningId: string): Promise<ProvisioningWithSteps> {
