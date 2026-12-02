@@ -54,6 +54,7 @@ import {
   MANUAL_GATE_CHECKLIST,
   scrubSecrets,
   STEP_ORDER,
+  STUCK_RUNNING_TTL_MS,
 } from './provisioning.constants';
 
 type RequestMeta = ProvisioningRunMeta;
@@ -507,6 +508,47 @@ export class WhitelabelProvisioningService {
           : {}),
       },
     };
+  }
+
+  /**
+   * Homolog-only: force status=RUNNING with an aged updatedAt so reclaim/retry
+   * can be evidenced without direct DB access. Gated by ALLOW_PROVISIONING_STUCK_SIMULATION=true.
+   */
+  async simulateStuckRunning(id: string) {
+    if (process.env.ALLOW_PROVISIONING_STUCK_SIMULATION !== 'true') {
+      throw new BadRequestException({
+        code: 'E_STUCK_SIMULATION_DISABLED',
+        message:
+          'Set ALLOW_PROVISIONING_STUCK_SIMULATION=true (homolog only) to use this endpoint',
+      });
+    }
+    const provisioning = await this.requireProvisioning(id);
+    const aged = new Date(Date.now() - STUCK_RUNNING_TTL_MS - 60_000);
+    await this.prisma.whitelabelProvisioning.update({
+      where: { id: provisioning.id },
+      data: {
+        status: ProvisioningStatus.RUNNING,
+        updatedAt: aged,
+        errorCode: null,
+        errorMessage: null,
+      },
+    });
+    // Ensure at least one FAILED step exists so retry can proceed after reclaim.
+    await this.prisma.whitelabelProvisioningStep.updateMany({
+      where: {
+        provisioningId: provisioning.id,
+        status: {
+          in: [ProvisioningStepStatus.FAILED, ProvisioningStepStatus.PENDING],
+        },
+        key: { not: ProvisioningStepKey.CREATE_TENANT },
+      },
+      data: {
+        status: ProvisioningStepStatus.FAILED,
+        lastErrorCode: 'E_SMOKE_FORCED',
+        lastErrorMessage: 'Homolog stuck-RUNNING simulation',
+      },
+    });
+    return this.get(id);
   }
 
   // ---------------------------------------------------------------------------

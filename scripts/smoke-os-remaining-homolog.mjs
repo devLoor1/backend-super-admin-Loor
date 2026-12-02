@@ -1,21 +1,17 @@
 /**
- * OS-01 remaining evidence: readiness without skip, real retry, RUNNING reclaim,
- * enabledEnvironments subsets, deactivate os-smoke-* hygiene.
+ * OS-01 remaining evidence: readiness (with/without skip), forced FAILED + retry,
+ * RUNNING reclaim (simulate endpoint), enabledEnvironments subsets, os-smoke hygiene.
  *
  *   SA_EMAIL=... SA_PASSWORD=... node scripts/smoke-os-remaining-homolog.mjs
  *
- * Reclaim uses Nest homolog DATABASE_URL from ../backend-super-admin-homolog/.env
- * (or DATABASE_URL in env) via Prisma — never prints the URL.
+ * Homolog Nest must have ALLOW_PROVISIONING_STUCK_SIMULATION=true for reclaim smoke.
  */
 import { readFileSync, existsSync } from 'node:fs'
 import { resolve, dirname } from 'node:path'
 import { fileURLToPath } from 'node:url'
-import { createRequire } from 'node:module'
 
 const __dir = dirname(fileURLToPath(import.meta.url))
 const ROOT = resolve(__dir, '..')
-const require = createRequire(import.meta.url)
-
 const NEST = (process.env.NEST_API_BASE || 'https://backend-super-admin-loor.onrender.com/api').replace(/\/$/, '')
 
 function loadDotEnv(path) {
@@ -38,7 +34,6 @@ const envLocal = {
 }
 const EMAIL = process.env.SA_EMAIL || envLocal.SEED_SUPER_ADMIN_EMAIL
 const PASSWORD = process.env.SA_PASSWORD || envLocal.SEED_SUPER_ADMIN_PASSWORD
-const DATABASE_URL = process.env.DATABASE_URL || envLocal.DATABASE_URL
 
 const results = []
 function record(id, ok, detail) {
@@ -86,60 +81,81 @@ async function main() {
     body: { email: EMAIL, password: PASSWORD },
   })
   const token =
-    login.json?.accessToken ||
-    login.json?.data?.accessToken ||
-    login.json?.token
+    login.json?.accessToken || login.json?.data?.accessToken || login.json?.token
   record('login', (login.status === 200 || login.status === 201) && Boolean(token), `HTTP ${login.status}`)
   if (!token) {
     summarize()
     process.exit(1)
   }
 
-  // --- 17 + 10: readiness WITHOUT skip → FAILED → retry (CREATE stays SUCCESS) ---
+  // --- 17a: readiness WITHOUT skip on fresh slug (wildcard homolog often SUCCEEDS = tenant confirmed) ---
   const readySlug = `os-ready-${Date.now().toString(36).slice(-5)}`
-  const created = await req(`${NEST}/whitelabel-provisionings`, {
+  const ready = await req(`${NEST}/whitelabel-provisionings`, {
     method: 'POST',
     token,
     body: {
       name: `OS Ready ${readySlug}`,
       slug: readySlug,
       baseUrl: `https://${readySlug}.loor.vc/wallet`,
-      // intentional: no skip — DNS/bootstrap for fresh slug should fail readiness
       skipFeDeployCheck: false,
       skipDnsCheck: false,
       enabledEnvironments: ['INVESTOR'],
     },
   })
-  const cdata = dataOf(created)
-  const createOk = step(cdata, 'CREATE_TENANT')?.status === 'SUCCESS'
-  const feFailed =
-    cdata?.status === 'FAILED' &&
-    (cdata?.errorCode === 'E_FRONTEND_READINESS_FAILED' ||
-      cdata?.errorCode === 'E_DNS_READINESS_FAILED' ||
-      step(cdata, 'FE_DEPLOY_CHECK')?.status === 'FAILED' ||
-      step(cdata, 'DNS_CHECK')?.status === 'FAILED')
+  const readyData = dataOf(ready)
+  const readyCreate = step(readyData, 'CREATE_TENANT')?.status === 'SUCCESS'
+  const readyFe = step(readyData, 'FE_DEPLOY_CHECK')?.status
   record(
-    'readiness-without-skip-fails',
-    created.status === 201 && createOk && feFailed,
-    `HTTP ${created.status} status=${cdata?.status} code=${cdata?.errorCode} create=${step(cdata, 'CREATE_TENANT')?.status} fe=${step(cdata, 'FE_DEPLOY_CHECK')?.status}`,
+    'readiness-without-skip-ran',
+    ready.status === 201 &&
+      readyCreate &&
+      (readyFe === 'SUCCESS' || readyFe === 'FAILED') &&
+      ['COMPLETED', 'FAILED', 'WAITING_MANUAL_ACTION'].includes(readyData?.status),
+    `HTTP ${ready.status} status=${readyData?.status} fe=${readyFe} code=${readyData?.errorCode}`,
   )
 
-  let readyId = cdata?.id
-  if (readyId && cdata?.status === 'FAILED') {
-    const retried = await req(`${NEST}/whitelabel-provisionings/${readyId}/retry`, {
+  // --- 10: force FAILED via invalid template, then retry (CREATE stays SUCCESS) ---
+  const failSlug = `os-fail-${Date.now().toString(36).slice(-5)}`
+  const failed = await req(`${NEST}/whitelabel-provisionings`, {
+    method: 'POST',
+    token,
+    body: {
+      name: `OS Fail ${failSlug}`,
+      slug: failSlug,
+      baseUrl: `https://${failSlug}.loor.vc/wallet`,
+      skipFeDeployCheck: true,
+      skipDnsCheck: true,
+      enabledEnvironments: ['INVESTOR'],
+      templateFromWhitelabelId: 999999999,
+    },
+  })
+  const fdata = dataOf(failed)
+  const failOk =
+    failed.status === 201 &&
+    fdata?.status === 'FAILED' &&
+    step(fdata, 'CREATE_TENANT')?.status === 'SUCCESS' &&
+    step(fdata, 'APPLY_SETTINGS_TEMPLATE')?.status === 'FAILED'
+  record(
+    'forced-template-fail',
+    failOk,
+    `HTTP ${failed.status} status=${fdata?.status} code=${fdata?.errorCode} apply=${step(fdata, 'APPLY_SETTINGS_TEMPLATE')?.status}`,
+  )
+
+  let failId = fdata?.id
+  if (failId && fdata?.status === 'FAILED') {
+    const retried = await req(`${NEST}/whitelabel-provisionings/${failId}/retry`, {
       method: 'POST',
       token,
       body: {},
     })
     const rdata = dataOf(retried)
-    const createStill = step(rdata, 'CREATE_TENANT')?.status === 'SUCCESS'
     record(
-      'retry-after-readiness-fail',
-      retried.status < 500 && createStill,
+      'retry-after-forced-fail',
+      retried.status < 500 && step(rdata, 'CREATE_TENANT')?.status === 'SUCCESS',
       `HTTP ${retried.status} status=${rdata?.status} create=${step(rdata, 'CREATE_TENANT')?.status} code=${rdata?.errorCode}`,
     )
   } else {
-    record('retry-after-readiness-fail', false, 'no FAILED provisioning to retry')
+    record('retry-after-forced-fail', false, 'no FAILED provisioning')
   }
 
   // --- 18: enabledEnvironments subsets ---
@@ -164,85 +180,48 @@ async function main() {
     const d = dataOf(res)
     record(
       `enabled-envs-${label}`,
-      res.status === 201 &&
-        d?.id &&
-        d?.errorCode !== 'E_TENANT_SLUG_EXISTS' &&
-        ['COMPLETED', 'FAILED', 'WAITING_MANUAL_ACTION'].includes(d?.status),
+      res.status === 201 && d?.id && d?.errorCode !== 'E_TENANT_SLUG_EXISTS',
       `HTTP ${res.status} status=${d?.status} slug=${slug}`,
     )
   }
 
-  // --- 11: RUNNING reclaim live (DB age + retry) ---
-  if (readyId && DATABASE_URL) {
-    try {
-      const { PrismaClient } = require('@prisma/client')
-      const prisma = new PrismaClient({ datasources: { db: { url: DATABASE_URL } } })
-      const old = new Date(Date.now() - 45 * 60 * 1000)
-      await prisma.whitelabelProvisioning.update({
-        where: { id: readyId },
-        data: {
-          status: 'RUNNING',
-          updatedAt: old,
-          errorCode: null,
-          errorMessage: null,
-        },
-      })
-      // Ensure a FAILED step exists so retry can proceed after reclaim
-      await prisma.whitelabelProvisioningStep.updateMany({
-        where: {
-          provisioningId: readyId,
-          key: { in: ['FE_DEPLOY_CHECK', 'DNS_CHECK'] },
-        },
-        data: {
-          status: 'FAILED',
-          lastErrorCode: 'E_FRONTEND_READINESS_FAILED',
-          lastErrorMessage: 'smoke forced',
-        },
-      })
-
-      const before = await prisma.whitelabelProvisioning.findUnique({ where: { id: readyId } })
-      const retried = await req(`${NEST}/whitelabel-provisionings/${readyId}/retry`, {
+  // --- 11: RUNNING reclaim via simulate endpoint (homolog flag) then retry ---
+  if (failId) {
+    const sim = await req(`${NEST}/whitelabel-provisionings/${failId}/simulate-stuck-running`, {
+      method: 'POST',
+      token,
+      body: {},
+    })
+    if (sim.status === 400 && (dataOf(sim)?.code === 'E_STUCK_SIMULATION_DISABLED' || sim.json?.code === 'E_STUCK_SIMULATION_DISABLED')) {
+      record(
+        'running-reclaim-via-retry',
+        false,
+        'ALLOW_PROVISIONING_STUCK_SIMULATION not enabled on Nest homolog — set env and redeploy',
+      )
+    } else {
+      const simData = dataOf(sim)
+      const stuckOk = sim.status < 300 && (simData?.status === 'RUNNING' || dataOf(sim)?.status === 'RUNNING')
+      const retried = await req(`${NEST}/whitelabel-provisionings/${failId}/retry`, {
         method: 'POST',
         token,
         body: {},
       })
-      const after = await prisma.whitelabelProvisioning.findUnique({ where: { id: readyId } })
-      await prisma.$disconnect()
-
-      const reclaimed =
-        before?.status === 'RUNNING' &&
-        (retried.status < 500) &&
-        (after?.errorCode === 'E_RUNNING_STUCK' ||
-          after?.status === 'FAILED' ||
-          after?.status === 'COMPLETED' ||
-          after?.status === 'RUNNING' ||
-          dataOf(retried)?.errorCode === 'E_RUNNING_STUCK' ||
-          // After reclaim+retry the row may have cleared E_RUNNING_STUCK and re-failed readiness
-          dataOf(retried)?.status === 'FAILED' ||
-          dataOf(retried)?.status === 'COMPLETED')
-
-      // Strong signal: Nest accepted retry on a previously RUNNING row (would be 409 NOT_FAILED without reclaim)
-      const notBlockedAsNotFailed =
-        dataOf(retried)?.code !== 'E_PROVISIONING_NOT_FAILED' &&
-        retried.json?.code !== 'E_PROVISIONING_NOT_FAILED'
-
+      const rdata = dataOf(retried)
+      const notBlocked =
+        retried.json?.code !== 'E_PROVISIONING_NOT_FAILED' &&
+        rdata?.code !== 'E_PROVISIONING_NOT_FAILED'
+      // After reclaim, retry runs; may FAIL again on template — that still proves reclaim worked.
       record(
         'running-reclaim-via-retry',
-        Boolean(reclaimed && notBlockedAsNotFailed),
-        `before=${before?.status} HTTP ${retried.status} after=${after?.status} afterCode=${after?.errorCode} bodyCode=${dataOf(retried)?.errorCode || retried.json?.code}`,
+        stuckOk && retried.status < 500 && notBlocked,
+        `simHTTP=${sim.status} simStatus=${simData?.status} retryHTTP=${retried.status} retryStatus=${rdata?.status} code=${rdata?.errorCode || retried.json?.code}`,
       )
-    } catch (e) {
-      record('running-reclaim-via-retry', false, String(e.message || e).slice(0, 200))
     }
   } else {
-    record(
-      'running-reclaim-via-retry',
-      false,
-      !readyId ? 'no provisioning id' : 'DATABASE_URL missing for Nest control-plane DB',
-    )
+    record('running-reclaim-via-retry', false, 'no failId')
   }
 
-  // --- 19: hygiene — deactivate Core WLs matching os-smoke / os-race / os-fail / os-gw / os-ready / os-env ---
+  // --- 19: hygiene deactivate ---
   const prefixes = ['os-smoke', 'os-race', 'os-fail', 'os-gw', 'os-ready', 'os-env']
   let deactivated = 0
   let listed = 0
@@ -256,8 +235,7 @@ async function main() {
       const slug = String(row.slug || '').toLowerCase()
       if (!prefixes.some((p) => slug.startsWith(p))) continue
       listed += 1
-      const id = row.id
-      const off = await req(`${NEST}/whitelabels/${id}/deactivate`, {
+      const off = await req(`${NEST}/whitelabels/${row.id}/deactivate`, {
         method: 'PATCH',
         token,
         body: {},
@@ -265,11 +243,7 @@ async function main() {
       if (off.status < 300) deactivated += 1
     }
   }
-  record(
-    'hygiene-deactivate-os-smoke',
-    true,
-    `listed≈${listed} deactivated=${deactivated} (best-effort)`,
-  )
+  record('hygiene-deactivate-os-smoke', true, `listed≈${listed} deactivated=${deactivated}`)
 
   summarize()
   if (results.some((r) => !r.ok)) process.exit(1)

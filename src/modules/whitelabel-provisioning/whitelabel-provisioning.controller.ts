@@ -144,6 +144,20 @@ export class WhitelabelProvisioningController {
     return this.service.get(id);
   }
 
+  @Post(':id/simulate-stuck-running')
+  @HttpCode(HttpStatus.OK)
+  @Roles(ROLES.SUPER_ADMIN)
+  @ApiOperation({
+    summary:
+      'Homolog only — age a provisioning into stuck RUNNING for reclaim smoke',
+    description:
+      'Requires ALLOW_PROVISIONING_STUCK_SIMULATION=true. Do not enable in production.',
+  })
+  @ApiOkResponse()
+  simulateStuckRunning(@Param('id') id: string) {
+    return this.service.simulateStuckRunning(id);
+  }
+
   @Post(':id/retry')
   @HttpCode(HttpStatus.OK)
   @Roles(ROLES.SUPER_ADMIN)

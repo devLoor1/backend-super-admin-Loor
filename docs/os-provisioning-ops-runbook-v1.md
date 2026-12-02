@@ -13,6 +13,7 @@
 2. `POST …/retry` e `POST` create (mesmo slug) chamam reclaim antes do lock — status vira `FAILED` com `E_RUNNING_STUCK`.
 3. Reexecutar a etapa falha; `CREATE_TENANT` já SUCCESS **não** recria tenant.
 4. Evidência automatizada: `node scripts/smoke-os-remaining-homolog.mjs` (item `running-reclaim-via-retry`).
+5. Homolog: set `ALLOW_PROVISIONING_STUCK_SIMULATION=true` no Nest para `POST …/simulate-stuck-running` (nunca em produção).
 
 ## Credenciais sumiram (`E_SECRETS_REQUIRED`)
 
