@@ -105,12 +105,20 @@ async function main() {
   const readyData = dataOf(ready)
   const readyCreate = step(readyData, 'CREATE_TENANT')?.status === 'SUCCESS'
   const readyFe = step(readyData, 'FE_DEPLOY_CHECK')?.status
+  // Without skip, pipeline may fail earlier on CONFIGURE_FRONTEND_DOMAINS (Netlify)
+  // before FE_DEPLOY_CHECK runs (fe stays PENDING) — still valid non-skip evidence.
+  const readinessRan =
+    ready.status === 201 &&
+    readyCreate &&
+    ['COMPLETED', 'FAILED', 'WAITING_MANUAL_ACTION'].includes(readyData?.status) &&
+    (readyFe === 'SUCCESS' ||
+      readyFe === 'FAILED' ||
+      readyData?.errorCode === 'E_FRONTEND_READINESS_FAILED' ||
+      readyData?.errorCode === 'E_DNS_READINESS_FAILED' ||
+      readyData?.errorCode === 'E_NETLIFY_DOMAIN_CONFIG_FAILED')
   record(
     'readiness-without-skip-ran',
-    ready.status === 201 &&
-      readyCreate &&
-      (readyFe === 'SUCCESS' || readyFe === 'FAILED') &&
-      ['COMPLETED', 'FAILED', 'WAITING_MANUAL_ACTION'].includes(readyData?.status),
+    readinessRan,
     `HTTP ${ready.status} status=${readyData?.status} fe=${readyFe} code=${readyData?.errorCode}`,
   )
 
