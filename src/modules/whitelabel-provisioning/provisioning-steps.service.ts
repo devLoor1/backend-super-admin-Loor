@@ -212,7 +212,8 @@ export class ProvisioningStepsService {
         id = found ? Number(found.id) : null;
       }
     } catch (error) {
-      if (!isCode(error, 'E_SLUG_TAKEN')) throw error;
+      // Core may return E_SLUG_TAKEN or (pre-fix) leak MySQL ER_DUP_ENTRY on concurrent create.
+      if (!isSlugConflict(error)) throw error;
       const found = await this.whitelabels.findExactBySlug(
         provisioning.slug,
         meta.correlationId,
@@ -1222,6 +1223,13 @@ function messageOf(error: unknown): string {
 
 function isCode(error: unknown, code: string): boolean {
   return errorCode(error) === code;
+}
+
+/** Slug unique race: controlled E_SLUG_TAKEN or raw MySQL duplicate from Core. */
+function isSlugConflict(error: unknown): boolean {
+  if (isCode(error, 'E_SLUG_TAKEN') || isCode(error, 'ER_DUP_ENTRY')) return true;
+  const message = messageOf(error);
+  return /Duplicate entry/i.test(message) || /slug already exists/i.test(message);
 }
 
 function isNotFound(error: unknown): boolean {

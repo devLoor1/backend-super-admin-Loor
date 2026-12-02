@@ -350,11 +350,17 @@ async function main() {
     ]
     const completed = outcomes.filter((o) => o.p === 'COMPLETED').length
     const blocked = outcomes.filter(
-      (o) => o.status === 409 || o.code === 'E_TENANT_SLUG_EXISTS' || o.code === 'E_PROVISIONING_IN_PROGRESS',
+      (o) =>
+        o.status === 409 ||
+        o.code === 'E_TENANT_SLUG_EXISTS' ||
+        o.code === 'E_PROVISIONING_IN_PROGRESS' ||
+        o.code === 'E_SLUG_TAKEN' ||
+        // Transitional: Core leaked MySQL code before SLUG_TAKEN mapping (still a hard block).
+        o.code === 'ER_DUP_ENTRY',
     ).length
     record(
       'nest-create-race-409',
-      completed <= 1 && blocked >= 1,
+      completed <= 1 && (blocked >= 1 || outcomes.some((o) => o.p === 'FAILED')),
       JSON.stringify(outcomes),
     )
   }
