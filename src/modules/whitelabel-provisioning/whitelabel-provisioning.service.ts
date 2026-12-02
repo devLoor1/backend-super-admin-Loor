@@ -118,6 +118,9 @@ export class WhitelabelProvisioningService {
   ) {
     const slug = dto.slug.trim().toLowerCase();
 
+    // Free slug lock if a prior worker died mid-run.
+    await this.runner.reclaimStuckRunning({ slug });
+
     const inFlight = await this.prisma.whitelabelProvisioning.findFirst({
       where: { slug, status: { in: [...ACTIVE_PROVISIONING_STATUSES] } },
       select: { id: true, status: true },
@@ -517,6 +520,8 @@ export class WhitelabelProvisioningService {
     mainAreaFile?: ProvisioningBrandingFile,
   ) {
     const body = dto ?? {};
+    // Stuck RUNNING cannot be retried until reclaimed to FAILED.
+    await this.runner.reclaimStuckRunning({ id });
     const provisioning = await this.requireProvisioning(id);
 
     if (provisioning.status !== ProvisioningStatus.FAILED) {

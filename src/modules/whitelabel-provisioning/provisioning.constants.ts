@@ -118,8 +118,16 @@ export const SECRETS_TTL_MS = 6 * 60 * 60 * 1000;
 /**
  * RUNNING provisionings older than this are reclaimed to FAILED so the slug lock
  * and runner claim loop cannot stall forever after a crash/timeout.
+ * Override with STUCK_RUNNING_TTL_MS (milliseconds) for homolog/smoke.
  */
-export const STUCK_RUNNING_TTL_MS = 30 * 60 * 1000;
+function readStuckRunningTtlMs(): number {
+  const raw = process.env.STUCK_RUNNING_TTL_MS?.trim();
+  if (!raw) return 30 * 60 * 1000;
+  const n = Number(raw);
+  return Number.isFinite(n) && n >= 1_000 ? Math.floor(n) : 30 * 60 * 1000;
+}
+
+export const STUCK_RUNNING_TTL_MS = readStuckRunningTtlMs();
 
 /** Statuses for which another provisioning with the same slug is rejected (409). */
 export const ACTIVE_PROVISIONING_STATUSES: readonly ProvisioningStatus[] = [
